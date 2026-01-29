@@ -1,0 +1,746 @@
+{
+  "name": "LinkedIn Scrapper",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 16
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -16,
+        176
+      ],
+      "id": "d0d176dd-a001-4448-a12c-13ffecf17504",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "sendTo": "zoraizzia9@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.body }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1776,
+        176
+      ],
+      "id": "66b4ec2c-0c79-4e3b-8d3d-05ca889083d0",
+      "name": "Send a message",
+      "webhookId": "b28139c9-2809-4420-b43e-3bbcce93dcf6",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "hOvuNcm6XYyxIdpB",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search.json",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "engine",
+              "value": "google_jobs"
+            },
+            {
+              "name": "q",
+              "value": "odoo developer"
+            },
+            {
+              "name": "location",
+              "value": "Pakistan"
+            },
+            {
+              "name": "hl",
+              "value": "en"
+            },
+            {
+              "name": "api_key",
+              "value": "f393ca187a490ba33b769c09e1258b45c800c4d5f6395a523b46c92cc21e5f99"
+            },
+            {
+              "name": "date_posted",
+              "value": "10d"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        208,
+        176
+      ],
+      "id": "fc87b053-e236-40b7-bc52-d14dbfed357b",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * Normalize Google Jobs (LinkedIn included) into stable schema\n * Defensive against missing / shifted fields\n */\n\nconst data = items[0].json;\n\n// SerpAPI safety: jobs_results may or may not exist\nconst results = Array.isArray(data.jobs_results) ? data.jobs_results : [];\n\nconst normalized = [];\n\nfor (const job of results) {\n  try {\n    const title = job.title;\n    const company = job.company_name || \"Unknown Company\";\n    const location = job.location || \"Not specified\";\n    const link =\n      job.related_links?.[0]?.link ||\n      job.link ||\n      job.apply_options?.[0]?.link;\n\n    const jobId =\n      job.job_id ||\n      `${title}_${company}_${location}`.replace(/\\s+/g, \"_\");\n\n    if (!title || !link) continue;\n\n    normalized.push({\n      json: {\n        source: \"linkedin_jobs\",\n        item_id: `job_${jobId}`,\n        title,\n        company,\n        location,\n        published_at:\n          job.detected_extensions?.posted_at || new Date().toISOString(),\n        url: link,\n        metrics: {\n          via: job.via || \"Google Jobs\",\n          schedule: job.detected_extensions?.schedule || null\n        },\n        tags: (title + \" \" + company)\n          .toLowerCase()\n          .split(/\\s+/)\n          .filter(w => w.length > 3)\n          .slice(0, 6)\n      }\n    });\n  } catch (err) {\n    continue; // never break workflow\n  }\n}\n\n// IMPORTANT: always return something\nreturn normalized.length\n  ? normalized\n  : [{ json: { warning: \"No jobs found in this run\" } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        176
+      ],
+      "id": "bfcbd23f-27b6-4d47-87b6-11c0aef71264",
+      "name": "Normalize"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collect ALL incoming items (each item = one job)\nconst allJobs = $input.all().map(item => item.json);\n\n// Count remote jobs\nconst remoteCount = allJobs.filter(job =>\n  (job.location || \"\").toLowerCase().includes(\"remote\")\n).length;\n\n// Return ONE aggregated report\nreturn [\n  {\n    json: {\n      total_jobs: allJobs.length,\n      remote_jobs: remoteCount,\n      jobs: allJobs.slice(0, 10), // last 10 jobs\n      generated_at: new Date().toISOString()\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        176
+      ],
+      "id": "21fbf636-04b5-43e3-8067-84160cb93f69",
+      "name": "Analyze"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\nconst jobs = data.jobs || [];\n\nconst jobCards = jobs.map(job => `\n  <div style=\"border:1px solid #e5e7eb;border-radius:8px;padding:14px;margin-bottom:12px;\">\n    <h4 style=\"margin:0 0 6px 0;\">${job.title}</h4>\n    <p style=\"margin:0;color:#374151;\">\n      <b>${job.company}</b> • ${job.location}\n    </p>\n    <p style=\"margin:6px 0;color:#6b7280;font-size:13px;\">\n      Posted: ${job.published_at || \"Recently\"}\n    </p>\n    <a href=\"${job.url}\" target=\"_blank\"\n      style=\"\n        display:inline-block;\n        margin-top:8px;\n        padding:10px 14px;\n        background:#2563eb;\n        color:#ffffff;\n        text-decoration:none;\n        border-radius:6px;\n        font-weight:600;\n        font-size:14px;\n      \">\n      Apply Now →\n    </a>\n  </div>\n`).join(\"\");\n\nreturn [\n  {\n    json: {\n      subject: `LinkedIn Job Report – ${jobs.length} job(s) (Last 10 Days)`,\n\n      body: `\n        <h2>📊 LinkedIn Job Market Report</h2>\n        <p><b>Date:</b> ${new Date().toLocaleString()}</p>\n\n        <h3>📌 Summary</h3>\n        <ul>\n          <li>Total Jobs Found: ${data.total_jobs}</li>\n          <li>Remote Jobs: ${data.remote_jobs}</li>\n        </ul>\n\n        <h3>💼 Available Jobs</h3>\n        ${\n          jobs.length === 0\n            ? `<p>No jobs found in the last 10 days.</p>`\n            : jobCards\n        }\n\n        <hr/>\n        <p style=\"font-size:12px;color:#6b7280;\">\n          Powered by <b>n8n</b> + <b>SerpAPI</b>\n        </p>\n      `\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        -112
+      ],
+      "id": "2319422c-522e-4493-959d-347f850226a0",
+      "name": "Formate Report"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1U1d7U1bSgSxZ7XI70rIauI5OfOmKU8Rn7c3U6uTZSj0",
+          "mode": "list",
+          "cachedResultName": "jobstore",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1U1d7U1bSgSxZ7XI70rIauI5OfOmKU8Rn7c3U6uTZSj0/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1759373009,
+          "mode": "list",
+          "cachedResultName": "jobs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1U1d7U1bSgSxZ7XI70rIauI5OfOmKU8Rn7c3U6uTZSj0/edit#gid=1759373009"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "item_id": "={{$json.item_id}}",
+            "title": "={{$json.title}}",
+            "company": "={{$json.company}}",
+            "location": "={{$json.location}}",
+            "url": "={{$json.url}}",
+            "published_at": "={{$json.published_at}}",
+            "source": "={{$json.source}}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "item_id",
+              "displayName": "item_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "published_at",
+              "displayName": "published_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        656,
+        176
+      ],
+      "id": "c82ca4ff-c531-48de-9ede-9702980882b8",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "ZWFL5t85hFRhCqyr",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/ACfe2884de6982fd167c44a9739f88095c/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "From",
+              "value": "whatsapp:+14155238886"
+            },
+            {
+              "name": "To",
+              "value": "whatsapp:+923336963540"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.whatsapp_message }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1552,
+        176
+      ],
+      "id": "41448359-f1a9-4d8e-87a3-ce582c1f2d65",
+      "name": "HTTP Request1",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "vggbjVWGR3wzn1UH",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nif (!Array.isArray(data.jobs) || data.jobs.length === 0) {\n  return [{\n    json: {\n      whatsapp_message: \"⚠️ No new jobs found in the last 10 days.\"\n    }\n  }];\n}\n\n// Limit jobs to stay under 1600 chars\nconst jobs = data.jobs.slice(0, 3);\n\nlet message = `🔥 Odoo Job Alert (Last 10 Days)\\n\\n`;\n\njobs.forEach((job, index) => {\n  message += `${index + 1}. ${job.title}\\n`;\n  message += `${job.company} – ${job.location}\\n`;\n  message += `Apply: ${job.url}\\n\\n`;\n});\n\nmessage += `Total Jobs Found: ${data.total_jobs}`;\n\nreturn [{\n  json: {\n    whatsapp_message: message\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        176
+      ],
+      "id": "67b0d618-7b11-4797-a97a-a2c2ed2c3f5c",
+      "name": "Format Whatsapp Message"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 16
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -112,
+        784
+      ],
+      "id": "42f8d648-68af-4408-a74d-6c096734f41e",
+      "name": "Schedule Trigger1"
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search.json",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "engine",
+              "value": "google_jobs"
+            },
+            {
+              "name": "q",
+              "value": "odoo developer"
+            },
+            {
+              "name": "location",
+              "value": "Pakistan"
+            },
+            {
+              "name": "hl",
+              "value": "en"
+            },
+            {
+              "name": "api_key",
+              "value": "f393ca187a490ba33b769c09e1258b45c800c4d5f6395a523b46c92cc21e5f99"
+            },
+            {
+              "name": "date_posted",
+              "value": "10d"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        112,
+        784
+      ],
+      "id": "54d00d58-c3fa-4546-9133-656049020565",
+      "name": "HTTP Request2"
+    },
+    {
+      "parameters": {
+        "jsCode": "/**\n * Normalize Google Jobs (LinkedIn included) into stable schema\n * Defensive against missing / shifted fields\n */\n\nconst data = items[0].json;\n\n// SerpAPI safety: jobs_results may or may not exist\nconst results = Array.isArray(data.jobs_results) ? data.jobs_results : [];\n\nconst normalized = [];\n\nfor (const job of results) {\n  try {\n    const title = job.title;\n    const company = job.company_name || \"Unknown Company\";\n    const location = job.location || \"Not specified\";\n    const link =\n      job.related_links?.[0]?.link ||\n      job.link ||\n      job.apply_options?.[0]?.link;\n\n    const jobId =\n      job.job_id ||\n      `${title}_${company}_${location}`.replace(/\\s+/g, \"_\");\n\n    if (!title || !link) continue;\n\n    normalized.push({\n      json: {\n        source: \"linkedin_jobs\",\n        item_id: `job_${jobId}`,\n        title,\n        company,\n        location,\n        published_at:\n          job.detected_extensions?.posted_at || new Date().toISOString(),\n        url: link,\n        metrics: {\n          via: job.via || \"Google Jobs\",\n          schedule: job.detected_extensions?.schedule || null\n        },\n        tags: (title + \" \" + company)\n          .toLowerCase()\n          .split(/\\s+/)\n          .filter(w => w.length > 3)\n          .slice(0, 6)\n      }\n    });\n  } catch (err) {\n    continue; // never break workflow\n  }\n}\n\n// IMPORTANT: always return something\nreturn normalized.length\n  ? normalized\n  : [{ json: { warning: \"No jobs found in this run\" } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        336,
+        784
+      ],
+      "id": "83ed0b6d-18bb-418e-a301-88fe5068db16",
+      "name": "Normalize1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collect ALL incoming items (each item = one job)\nconst allJobs = $input.all().map(item => item.json);\n\n// Count remote jobs\nconst remoteCount = allJobs.filter(job =>\n  (job.location || \"\").toLowerCase().includes(\"remote\")\n).length;\n\n// Return ONE aggregated report\nreturn [\n  {\n    json: {\n      total_jobs: allJobs.length,\n      remote_jobs: remoteCount,\n      jobs: allJobs.slice(0, 10), // last 10 jobs\n      generated_at: new Date().toISOString()\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        784
+      ],
+      "id": "0f281a9a-a2c4-4c0c-bf4e-9f126b7a5ca2",
+      "name": "Analyze1"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1U1d7U1bSgSxZ7XI70rIauI5OfOmKU8Rn7c3U6uTZSj0",
+          "mode": "list",
+          "cachedResultName": "jobstore",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1U1d7U1bSgSxZ7XI70rIauI5OfOmKU8Rn7c3U6uTZSj0/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1759373009,
+          "mode": "list",
+          "cachedResultName": "jobs",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1U1d7U1bSgSxZ7XI70rIauI5OfOmKU8Rn7c3U6uTZSj0/edit#gid=1759373009"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "item_id": "={{$json.item_id}}",
+            "title": "={{$json.title}}",
+            "company": "={{$json.company}}",
+            "location": "={{$json.location}}",
+            "url": "={{$json.url}}",
+            "published_at": "={{$json.published_at}}",
+            "source": "={{$json.source}}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "item_id",
+              "displayName": "item_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "location",
+              "displayName": "location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "published_at",
+              "displayName": "published_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        560,
+        784
+      ],
+      "id": "4f6b5bba-6f0a-47f1-ad3f-f328e9770ddc",
+      "name": "Append row in sheet1",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "ZWFL5t85hFRhCqyr",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v18.0/826107487262461/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"923336963540\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"hello_world\",\n    \"language\": {\n      \"code\": \"en_US\"\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1456,
+        784
+      ],
+      "id": "e72fcde4-a4ee-447a-ab39-5fc457340622",
+      "name": "HTTP Request3",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "vggbjVWGR3wzn1UH",
+          "name": "Unnamed credential"
+        },
+        "httpHeaderAuth": {
+          "id": "Dmgq0NjDJ7hOsskj",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nif (!Array.isArray(data.jobs) || data.jobs.length === 0) {\n  return [{\n    json: {\n      whatsapp_message: \"⚠️ No new jobs found in the last 10 days.\"\n    }\n  }];\n}\n\n// Limit jobs to stay under 1600 chars\nconst jobs = data.jobs.slice(0, 3);\n\nlet message = `🔥 Odoo Job Alert (Last 10 Days)\\n\\n`;\n\njobs.forEach((job, index) => {\n  message += `${index + 1}. ${job.title}\\n`;\n  message += `${job.company} – ${job.location}\\n`;\n  message += `Apply: ${job.url}\\n\\n`;\n});\n\nmessage += `Total Jobs Found: ${data.total_jobs}`;\n\nreturn [{\n  json: {\n    whatsapp_message: message\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        784
+      ],
+      "id": "93bd7ca0-b0fc-4687-ab01-210e05c46f7d",
+      "name": "Format Whatsapp Message1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze": {
+      "main": [
+        [
+          {
+            "node": "Formate Report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Whatsapp Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formate Report": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Whatsapp Message": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request2": {
+      "main": [
+        [
+          {
+            "node": "Normalize1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize1": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze1": {
+      "main": [
+        [
+          {
+            "node": "Format Whatsapp Message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Analyze1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request3": {
+      "main": [
+        []
+      ]
+    },
+    "Format Whatsapp Message1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "dac52124-95a8-4852-93ba-6b0749f0063e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "c74168faf28291eec11000e6fc0b7a394d629702e21c04caa80399027b382cb4"
+  },
+  "id": "ayeqcbiz5IADRqAr",
+  "tags": []
+}
